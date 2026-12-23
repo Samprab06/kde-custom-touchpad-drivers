@@ -26,7 +26,7 @@
 
 use crate::emitter::{Emitter, EmitterCaps, OutContact, OutState};
 use crate::geometry::Geometry;
-use crate::gesture::{Action, Predictor};
+use crate::gesture::{Action, Mappings, Predictor};
 use crate::tracker::{ContactState, Frame, RawEvent};
 use std::collections::VecDeque;
 
@@ -91,6 +91,7 @@ pub struct RouterConfig {
     pub escape_fingers: usize,
     pub escape_hold_us: u64,
     pub enabled: Enabled,
+    pub mappings: Mappings,
 }
 
 impl Default for RouterConfig {
@@ -113,6 +114,7 @@ impl Default for RouterConfig {
             escape_fingers: 5,
             escape_hold_us: 800_000,
             enabled: Enabled::default(),
+            mappings: Mappings::default(),
         }
     }
 }
@@ -495,7 +497,10 @@ impl Router {
         // Claimed gesture.
         if self.gesture_active && !fed {
             let pts = self.points(Role::Gesture);
-            if let Some(a) = self.pred.step(t, &pts, volume, cancel) {
+            if let Some(a) = self
+                .pred
+                .step_mapped(t, &pts, volume, cancel, &self.cfg.mappings)
+            {
                 self.act(a, &mut out);
             }
             if pts.is_empty() {
@@ -547,7 +552,10 @@ impl Router {
         let frames = std::mem::take(&mut self.group_frames);
         self.group_start = None;
         for (t, pts, cancel) in frames {
-            if let Some(a) = self.pred.step(t, &pts, volume, cancel) {
+            if let Some(a) = self
+                .pred
+                .step_mapped(t, &pts, volume, cancel, &self.cfg.mappings)
+            {
                 self.act(a, out);
             }
         }
@@ -667,6 +675,7 @@ impl Router {
             && !self.shortcut_only
             && self.cfg.workspace == WorkspaceMode::Native
             && self.cfg.enabled.workspace
+            && self.cfg.mappings.native_pair()
         {
             if let Some(origin_x) = self.pred.locked_swipe() {
                 self.start_native(origin_x, out);
@@ -1114,6 +1123,60 @@ mod tests {
             "never past the start"
         );
         assert!(g.r.clone_idle());
+    }
+
+    #[test]
+    fn remapped_workspace_does_not_also_animate() {
+        let mut cfg = RouterConfig::default();
+        cfg.mappings.right4 = Some(Action::Next);
+        let mut g = Rig::new(cfg);
+        four_swipe(&mut g, 34., 300., 300.);
+        assert_eq!(g.actions(), [Action::Next]);
+        assert!(g.clone_counts.is_empty());
+    }
+
+    #[test]
+    fn inverted_volume_tracks_the_opposite_direction() {
+        for inverted in [false, true] {
+            let mut cfg = RouterConfig::default();
+            cfg.mappings.vertical3 = crate::gesture::Vertical::Volume { inverted };
+            let mut g = Rig::new(cfg);
+            for y in [40., 40., 32., 30.] {
+                g.at(50., &fingers(3, 40., y));
+            }
+            g.at(10., &[]);
+            let levels: Vec<_> = g
+                .outs
+                .iter()
+                .filter_map(|o| match o {
+                    Out::Volume { level, .. } => Some(*level),
+                    _ => None,
+                })
+                .collect();
+            assert!(!levels.is_empty());
+            assert!(levels
+                .iter()
+                .all(|&level| if inverted { level < 0.5 } else { level > 0.5 }));
+        }
+    }
+
+    #[test]
+    fn discrete_vertical_fires_once_and_taps_can_be_disabled() {
+        let mut cfg = RouterConfig::default();
+        cfg.mappings.vertical3 = crate::gesture::Vertical::Discrete {
+            up: Some(Action::Previous),
+            down: None,
+        };
+        cfg.mappings.tap3 = None;
+        let mut g = Rig::new(cfg);
+        for y in [40., 40., 32., 25., 20.] {
+            g.at(50., &fingers(3, 40., y));
+        }
+        g.at(10., &[]);
+        g.at(100., &fingers(3, 40., 40.));
+        g.at(70., &[]);
+        assert_eq!(g.actions(), [Action::Previous]);
+        assert!(!g.outs.iter().any(|o| matches!(o, Out::Volume { .. })));
     }
 
     #[test]

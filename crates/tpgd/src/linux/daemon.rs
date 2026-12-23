@@ -274,6 +274,11 @@ pub fn worker(a: &RunArgs) -> Result<i32> {
         }
     }
 
+    let mut cfg = router_config(a);
+    cfg.mappings = super::config::for_session(session.as_ref(), a.config.as_deref())?;
+    if !cfg.mappings.native_pair() {
+        cfg.workspace = tpg_core::router::WorkspaceMode::Shortcut;
+    }
     // --- Touchpad ---
     let (path, mut pad) = dev::select(a.device.as_deref(), a.allow_external)?;
     let info = dev::pad_info(&path, &pad)?;
@@ -299,7 +304,6 @@ pub fn worker(a: &RunArgs) -> Result<i32> {
             info.slots
         );
     }
-    let cfg = router_config(a);
     crate::log_info!(
         "calibrated predictor: tap <= {} ms, late finger <= {} ms, {:?}, {:?}",
         tpg_core::gesture::TAP_MAX_US / 1000,

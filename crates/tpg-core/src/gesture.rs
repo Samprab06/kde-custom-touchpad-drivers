@@ -13,6 +13,55 @@ pub enum Action {
     WorkspaceRight,
     Volume(f64),
 }
+/// Three-finger vertical motion is either continuous or fires once per gesture.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Vertical {
+    Volume {
+        inverted: bool,
+    },
+    Discrete {
+        up: Option<Action>,
+        down: Option<Action>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Mappings {
+    pub tap3: Option<Action>,
+    pub left3: Option<Action>,
+    pub right3: Option<Action>,
+    pub vertical3: Vertical,
+    pub tap4: Option<Action>,
+    pub left4: Option<Action>,
+    pub right4: Option<Action>,
+    pub up4: Option<Action>,
+    pub down4: Option<Action>,
+}
+
+impl Default for Mappings {
+    fn default() -> Self {
+        use Action::*;
+        Self {
+            tap3: Some(PlayPause),
+            left3: Some(Previous),
+            right3: Some(Next),
+            vertical3: Vertical::Volume { inverted: false },
+            tap4: Some(MiddleClick),
+            left4: Some(WorkspaceLeft),
+            right4: Some(WorkspaceRight),
+            up4: Some(Overview),
+            down4: Some(ShowDesktop),
+        }
+    }
+}
+
+impl Mappings {
+    // The compositor starts tracking before the final swipe direction is known.
+    pub fn native_pair(&self) -> bool {
+        self.left4 == Some(Action::WorkspaceLeft) && self.right4 == Some(Action::WorkspaceRight)
+    }
+}
+
 /// Longest first-contact-to-release time still counted as a tap.
 /// Windows (XPS 9530, sessions 29952/42124/24164/43124): every clicked 4-finger tap lasted
 /// <= 304 ms; every stationary 4-finger touch it ignored lasted >= 424 ms. See CALIBRATION.md.
@@ -193,7 +242,7 @@ impl Predictor {
         self.latched
     }
     /// Decide a locked 4-finger swipe when the first finger lifts.
-    fn commit(&mut self) -> Option<Action> {
+    fn commit(&mut self, map: &Mappings) -> Option<Action> {
         let s = self.swipe?;
         if !self.hlock || self.blocked || self.peak != 4 {
             return None;
@@ -207,11 +256,14 @@ impl Predictor {
         };
         let dx = x1 - self.origin.0;
         let flick = dx.abs() >= s.flick_mm && v * dx > 0. && v.abs() >= s.flick_v;
-        (dx.abs() >= s.commit_mm || flick).then_some(if dx < 0. {
-            Action::WorkspaceLeft
+        if dx.abs() < s.commit_mm && !flick {
+            return None;
+        }
+        if dx < 0. {
+            map.left4
         } else {
-            Action::WorkspaceRight
-        })
+            map.right4
+        }
     }
     /// `volume` is the current level; it is latched only when a new finger joins the gesture,
     /// before any volume motion, and never read back while the gesture is changing it.
@@ -230,7 +282,18 @@ impl Predictor {
                 || frame.tool_finger_count as usize > points.len(),
         )
     }
-    fn volume(&mut self, y: f64) -> Option<Action> {
+    fn volume(&mut self, y: f64, mode: Vertical) -> Option<Action> {
+        let inverted = match mode {
+            Vertical::Volume { inverted } => inverted,
+            Vertical::Discrete { up, down } => {
+                let dy = y - self.origin.1;
+                if dy.abs() < 6.0 {
+                    return None;
+                }
+                self.blocked = true;
+                return if dy < 0. { up } else { down };
+            }
+        };
         if !self.armed {
             let d = y - self.origin.1;
             if d.abs() < self.curve.dead_mm {
@@ -242,7 +305,12 @@ impl Predictor {
         if y == self.last_y {
             return None;
         }
-        self.base = (self.base + (self.last_y - y) * self.curve.gain(self.speed)).clamp(0., 1.);
+        let delta = if inverted {
+            y - self.last_y
+        } else {
+            self.last_y - y
+        };
+        self.base = (self.base + delta * self.curve.gain(self.speed)).clamp(0., 1.);
         self.last_y = y;
         Some(Action::Volume(self.base))
     }
@@ -253,7 +321,17 @@ impl Predictor {
         volume: f64,
         cancel: bool,
     ) -> Option<Action> {
-        use Action::*;
+        self.step_mapped(t, p, volume, cancel, &Mappings::default())
+    }
+
+    pub(crate) fn step_mapped(
+        &mut self,
+        t: u64,
+        p: &[(i32, f64, f64)],
+        volume: f64,
+        cancel: bool,
+        map: &Mappings,
+    ) -> Option<Action> {
         let n = p.len();
         let start = *self.start.get_or_insert(t);
         self.blocked |= cancel
@@ -263,7 +341,7 @@ impl Predictor {
         self.last = t;
         if n == 0 {
             // All fingers left in the same report: decide a locked 4-finger swipe now.
-            let swipe = if self.lifted { None } else { self.commit() };
+            let swipe = if self.lifted { None } else { self.commit(map) };
             let tap = !self.blocked && !self.moved && t.saturating_sub(start) <= TAP_MAX_US;
             let peak = self.peak;
             *self = Self::with_swipe(self.curve, self.swipe);
@@ -271,8 +349,8 @@ impl Predictor {
                 return swipe;
             }
             return match (tap, peak) {
-                (true, 3) => Some(PlayPause),
-                (true, 4) => Some(MiddleClick),
+                (true, 3) => map.tap3,
+                (true, 4) => map.tap4,
                 _ => None,
             };
         }
@@ -281,7 +359,7 @@ impl Predictor {
         }
         if n < self.peak {
             self.lifted = true;
-            return self.commit();
+            return self.commit(map);
         }
         if self.lifted {
             self.blocked = true;
@@ -328,7 +406,7 @@ impl Predictor {
         }
         let (dx, dy) = (x - self.origin.0, y - self.origin.1);
         if self.vertical {
-            return self.volume(y);
+            return self.volume(y, map.vertical3);
         }
         if dx.hypot(dy) > 1.6 {
             self.moved = true
@@ -338,7 +416,7 @@ impl Predictor {
         }
         if dy.abs() > dx.abs() * 1.3 && dy.abs() >= 2.0 && n == 3 {
             self.vertical = true;
-            return self.volume(y);
+            return self.volume(y, map.vertical3);
         }
         if self.hlock {
             return None;
@@ -350,31 +428,31 @@ impl Predictor {
                 return None;
             } else if n == 3 && dx.abs() >= s.three_mm {
                 if dx < 0. {
-                    Previous
+                    map.left3
                 } else {
-                    Next
+                    map.right3
                 }
             } else {
                 return None;
             }
         } else if self.swipe.is_none() && horizontal && dx.abs() >= 6.0 {
             match (n, dx < 0.) {
-                (3, true) => Previous,
-                (3, false) => Next,
-                (_, true) => WorkspaceLeft,
-                _ => WorkspaceRight,
+                (3, true) => map.left3,
+                (3, false) => map.right3,
+                (_, true) => map.left4,
+                _ => map.right4,
             }
         } else if n == 4 && dy.abs() > dx.abs() * 1.3 && dy.abs() >= 6.0 {
             if dy < 0. {
-                Overview
+                map.up4
             } else {
-                ShowDesktop
+                map.down4
             }
         } else {
             return None;
         };
         self.blocked = true;
-        Some(a)
+        a
     }
 }
 #[cfg(test)]

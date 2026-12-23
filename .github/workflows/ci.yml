@@ -20,3 +20,4 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test --all
       - run: python3 -B packaging/test_render.py
+      - run: python3 -B packaging/rpm/test_rpm.py

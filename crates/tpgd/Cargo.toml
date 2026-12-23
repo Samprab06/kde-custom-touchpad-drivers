@@ -11,6 +11,7 @@ rust-version.workspace = true
 tpg-core = { path = "../tpg-core" }
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
+toml = { version = "0.8", default-features = false, features = ["parse"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 evdev = "0.13"

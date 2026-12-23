@@ -1,0 +1,120 @@
+#!/usr/bin/python3 -I
+"""Opt-in Fedora management for a single local Wayland account."""
+import argparse
+import os
+from pathlib import Path
+import pwd
+import runpy
+import subprocess
+import sys
+
+LIB = Path("/usr/libexec/tpgd")
+SYSTEM = Path("/etc/systemd/system")
+SOCKET = "tpgd-control.socket"
+SERVICE = "tpgd-control@.service"
+CLIENT = "tpgd-client.service"
+LEGACY = Path("/etc/systemd/system/tpgd-gesture.socket")
+SYSTEMCTL = "/usr/bin/systemctl"
+
+
+def unit_files(user, device):
+    return {
+        SOCKET: f"[Socket]\nSocketUser={user}\n",
+        SERVICE: (f"[Service]\nEnvironment=TPGD_ACCOUNT={user}\n"
+                  f"Environment=TPGD_DEVICE={device}\nDeviceAllow={device} rw\n"),
+    }
+
+
+def dropin(unit):
+    return SYSTEM / (unit + ".d") / "50-tpgd-managed.conf"
+
+
+def write_dropin(unit, text):
+    import tempfile
+    dest = dropin(unit)
+    dest.parent.mkdir(mode=0o755, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", dir=dest.parent, delete=False) as f:
+        f.write(text)
+        os.fchmod(f.fileno(), 0o644)
+    os.replace(f.name, dest)
+
+
+def conflict():
+    return (LEGACY.exists() or Path("/run/tpgd-gesture.sock").exists()
+            or 'Name="tpgd virtual' in Path("/proc/bus/input/devices").read_text())
+
+
+def configure(args):
+    # Only reached through the fixed sudo invocation below. Rediscover the pad
+    # under root and validate every substitution before writing systemd syntax.
+    uid = int(os.environ["SUDO_UID"])
+    os.environ.clear()
+    os.environ.update(PATH="/usr/sbin:/usr/bin", LANG="C.UTF-8")
+    os.chdir("/")
+    user = pwd.getpwuid(uid).pw_name
+    discovery = runpy.run_path(str(LIB / "render.py"))
+    if uid == 0 or not discovery["ACCOUNT"].fullmatch(user):
+        sys.exit("Expected a regular desktop account")
+    if args.action == "_remove":
+        subprocess.run([SYSTEMCTL, "disable", "--now", SOCKET], check=True)
+        for unit in (SOCKET, SERVICE):
+            dropin(unit).unlink(missing_ok=True)
+    else:
+        if conflict():
+            sys.exit("An existing tpgd deployment was detected. Leave it in control.")
+        if subprocess.run([SYSTEMCTL, "is-active", "--quiet", SOCKET]).returncode == 0:
+            sys.exit("Socket already active. Run tpgctl disable before reconfiguring.")
+        device = discovery["choose"](discovery["candidates"](), args.device)
+        if not discovery["DEVICE"].fullmatch(device):
+            sys.exit("Unsupported device name")
+        for unit, text in unit_files(user, device).items():
+            write_dropin(unit, text)
+    subprocess.run([SYSTEMCTL, "daemon-reload"], check=True)
+    if args.action == "_setup":
+        subprocess.run([SYSTEMCTL, "enable", "--now", SOCKET], check=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", metavar="{doctor,status,enable,disable,start,stop,restart}")
+    parser.add_argument("--device", type=Path, help="stable touchpad by-path link for enable")
+    args = parser.parse_args()
+    if os.geteuid() == 0:
+        if args.action in ("_setup", "_remove") and "SUDO_UID" in os.environ:
+            return configure(args)
+        sys.exit("Run tpgctl as your desktop user")
+    userctl = [SYSTEMCTL, "--user"]
+    if args.action == "doctor":
+        discovery = runpy.run_path(str(LIB / "render.py"))
+        print("Desktop:", os.environ.get("XDG_CURRENT_DESKTOP", "unknown"))
+        print("Session:", os.environ.get("XDG_SESSION_TYPE", "unknown"))
+        print("Existing tpgd deployment or virtual pad:", conflict())
+        print("Touchpad:", discovery["choose"](discovery["candidates"](), args.device))
+        config = Path.home() / ".config/tpgd/config.toml"
+        if not config.exists():
+            config = Path("/usr/share/tpgd/fedora.toml")
+        subprocess.run(["/usr/bin/tpgd", "check-config", config], check=True)
+    elif args.action == "enable":
+        if os.environ.get("XDG_SESSION_TYPE") != "wayland" or conflict():
+            sys.exit("Requires a Wayland session without an existing tpgd deployment")
+        cmd = ["/usr/bin/sudo", "/usr/bin/tpgctl", "_setup"]
+        if args.device:
+            cmd.extend(["--device", str(args.device)])
+        subprocess.run(cmd, check=True)
+        subprocess.run(userctl + ["daemon-reload"], check=True)
+        subprocess.run(userctl + ["enable", "--now", CLIENT], check=True)
+        print("Check tpgctl status and the system journal for worker readiness.")
+    elif args.action == "disable":
+        subprocess.run(userctl + ["disable", "--now", CLIENT], check=True)
+        subprocess.run(["/usr/bin/sudo", "/usr/bin/tpgctl", "_remove"], check=True)
+    elif args.action in ("start", "stop", "restart", "status"):
+        raise SystemExit(subprocess.call(userctl + [args.action, CLIENT]))
+    else:
+        parser.error("unknown action")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, OSError, subprocess.CalledProcessError) as exc:
+        sys.exit(str(exc))

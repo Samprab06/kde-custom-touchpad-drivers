@@ -24,6 +24,7 @@ macro_rules! log_warn { ($($a:tt)*) => { $crate::linux::log_line("WARN ", format
 #[macro_export]
 macro_rules! log_error { ($($a:tt)*) => { $crate::linux::log_line("ERROR ", format_args!($($a)*)) } }
 
+mod config;
 mod daemon;
 mod desktop;
 mod dev;
@@ -76,6 +77,9 @@ pub enum Gesture {
 
 #[derive(Args, Clone, Debug)]
 pub struct RunArgs {
+    /// Override ~/.config/tpgd/config.toml. Missing default uses the Fedora profile.
+    #[arg(long)]
+    pub config: Option<PathBuf>,
     /// XDG_CURRENT_DESKTOP value. Unknown desktops use generic input actions.
     #[arg(long, default_value = "generic")]
     pub desktop: String,
@@ -139,6 +143,9 @@ impl RunArgs {
     /// Arguments for the worker process, with the remaining trial time.
     pub fn to_args(&self, trial: Option<u64>) -> Vec<String> {
         let mut v = vec!["--desktop".into(), self.desktop.clone()];
+        if let Some(file) = &self.config {
+            v.extend(["--config".into(), file.display().to_string()]);
+        }
         if let Some(d) = &self.device {
             v.extend(["--device".into(), d.display().to_string()]);
         }
@@ -234,9 +241,21 @@ enum Command {
     /// Internal: the worker process started by `run`.
     #[command(hide = true)]
     Worker(RunArgs),
+    /// Validate a TOML profile offline, without opening devices.
+    CheckConfig { file: PathBuf },
+    /// Bounded read under the desktop user's credentials.
+    #[command(hide = true)]
+    ReadProfile {
+        file: PathBuf,
+        #[arg(long)]
+        optional: bool,
+    },
     /// Replay a GestureLab Windows recording through the daemon's full decision pipeline.
     Replay {
         file: PathBuf,
+        /// Apply a TOML profile instead of the bundled Fedora defaults.
+        #[arg(long)]
+        config: Option<PathBuf>,
         #[arg(long, value_enum, default_value_t = WorkspaceArg::Native)]
         workspace: WorkspaceArg,
         /// Print every action and router note.
@@ -274,19 +293,39 @@ pub fn main() -> Result<()> {
             }
         }
         Command::Worker(a) => daemon::worker(&a)?,
+        Command::ReadProfile { file, optional } => {
+            use std::io::Write;
+            std::io::stdout().write_all(config::read(&file, optional)?.as_bytes())?;
+            0
+        }
+        Command::CheckConfig { file } => {
+            let mappings = config::offline(Some(&file))?;
+            println!("{} is valid", file.display());
+            if !mappings.native_pair() {
+                println!("Custom horizontal four-finger bindings use discrete actions without native animation.");
+            }
+            0
+        }
         Command::Replay {
             file,
+            config,
             workspace,
             verbose,
-        } => replay(&file, workspace, verbose)?,
+        } => replay(&file, config.as_deref(), workspace, verbose)?,
     };
     std::process::exit(code);
 }
 
-fn replay(file: &std::path::Path, workspace: WorkspaceArg, verbose: bool) -> Result<i32> {
+fn replay(
+    file: &std::path::Path,
+    config: Option<&std::path::Path>,
+    workspace: WorkspaceArg,
+    verbose: bool,
+) -> Result<i32> {
     let text =
         std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
     let cfg = tpg_core::router::RouterConfig {
+        mappings: config::offline(config)?,
         workspace: match workspace {
             WorkspaceArg::Native => tpg_core::router::WorkspaceMode::Native,
             WorkspaceArg::Shortcut => tpg_core::router::WorkspaceMode::Shortcut,
@@ -473,6 +512,8 @@ mod tests {
         let a = parse(&[
             "--desktop",
             "ubuntu:GNOME",
+            "--config",
+            "my gestures.toml",
             "--device",
             "/dev/input/event7",
             "--user",
@@ -498,6 +539,7 @@ mod tests {
         };
         assert_eq!(b.trial_secs, 42);
         assert_eq!(b.desktop, "ubuntu:GNOME");
+        assert_eq!(b.config, Some(PathBuf::from("my gestures.toml")));
         assert_eq!(b.device, a.device);
         assert_eq!(b.user, a.user);
         assert_eq!(b.workspace, WorkspaceArg::Shortcut);
