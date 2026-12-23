@@ -9,6 +9,13 @@ license = "MIT"
 repository = "https://github.com/Samprab06/kde-custom-touchpad-drivers"
 rust-version = "1.80"
 
+# Fail-open: a panic anywhere (including the desktop/volume helper threads) ends the whole
+# process, so the kernel closes the grab and destroys every virtual device with any key or
+# contact it held. Unwinding could leave a helper thread dead while the grab stays active.
+[profile.release]
+panic = "abort"
+strip = "symbols"
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 

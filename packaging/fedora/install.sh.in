@@ -1,0 +1,41 @@
+#!/usr/bin/bash
+set -euo pipefail
+
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+[[ $(id -un) == @USER@ && $HOME == /home/@USER@ ]] || {
+    echo "Run this installer as @USER@ from the GNOME terminal." >&2
+    exit 1
+}
+sha256sum --check --strict --quiet SHA256SUMS
+desktop-file-validate tpgd-touchpad-gestures.desktop
+systemd-analyze verify tpgd-gesture.socket tpgd-gesture@.service
+systemd-analyze --user verify tpgd-session.service
+test -c @TOUCHPAD@
+if grep -q 'Name="tpgd virtual' /proc/bus/input/devices; then
+    echo 'Stop the existing touchpad gesture session before installing.' >&2
+    exit 1
+fi
+
+# Authenticate installation once. The installed service uses a local socket.
+sudo -v
+sudo install -d -m 0755 -o root -g root /usr/local/libexec/tpgd
+sudo install -m 0755 -o root -g root tpgd /usr/local/libexec/tpgd/tpgd
+sudo install -m 0644 -o root -g root session.py /usr/local/libexec/tpgd/session.py
+sudo install -m 0644 -o root -g root tpgd-gesture.socket tpgd-gesture@.service /etc/systemd/system/
+sudo install -m 0644 -o root -g root tpgd-session.service /etc/systemd/user/
+sudo restorecon -F /usr/local/libexec/tpgd/{tpgd,session.py} /etc/systemd/system/{tpgd-gesture.socket,tpgd-gesture@.service} /etc/systemd/user/tpgd-session.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now tpgd-gesture.socket
+systemctl --user daemon-reload
+systemctl --user enable tpgd-session.service
+
+launcher="$HOME/.local/share/applications/tpgd-touchpad-gestures.desktop"
+mkdir -p -- "$(dirname -- "$launcher")"
+if [[ -f $launcher && ! -e $launcher.foreground-backup ]] &&
+    ! cmp -s tpgd-touchpad-gestures.desktop "$launcher"; then
+    cp -- "$launcher" "$launcher.foreground-backup"
+fi
+install -m 0644 tpgd-touchpad-gestures.desktop "$launcher"
+sudo systemctl is-active tpgd-gesture.socket
+systemctl --user is-enabled tpgd-session.service
+echo 'Installed. Gestures start at the next GNOME login. Open Touchpad Gestures to start now.'

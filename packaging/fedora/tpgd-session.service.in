@@ -1,0 +1,15 @@
+[Unit]
+Description=Touchpad Gestures
+PartOf=gnome-session@gnome.target graphical-session.target
+After=gnome-session@gnome.target
+ConditionUser=@USER@
+ConditionEnvironment=XDG_SESSION_TYPE=wayland
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 -I /usr/local/libexec/tpgd/session.py client
+Restart=no
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=gnome-session@gnome.target

@@ -1,0 +1,25 @@
+#!/usr/bin/bash
+set -euo pipefail
+
+[[ $(id -un) == @USER@ && $HOME == /home/@USER@ ]] || {
+    echo "Run this uninstaller as @USER@ from the GNOME terminal." >&2
+    exit 1
+}
+sudo -v
+systemctl --user disable --now tpgd-session.service
+sudo systemctl disable --now tpgd-gesture.socket
+sudo systemctl stop 'tpgd-gesture@*.service'
+sudo rm -f /etc/systemd/system/{tpgd-gesture.socket,tpgd-gesture@.service}
+sudo rm -f /etc/systemd/user/tpgd-session.service
+sudo rm -f /usr/local/libexec/tpgd/{tpgd,session.py}
+sudo systemctl daemon-reload
+systemctl --user daemon-reload
+
+launcher="$HOME/.local/share/applications/tpgd-touchpad-gestures.desktop"
+bundled="$(dirname -- "${BASH_SOURCE[0]}")/tpgd-touchpad-gestures.desktop"
+if [[ -f $launcher.foreground-backup ]] &&
+    { [[ ! -e $launcher ]] || cmp -s "$bundled" "$launcher"; }; then
+    mv -- "$launcher.foreground-backup" "$launcher"
+elif cmp -s "$bundled" "$launcher"; then
+    rm -f -- "$launcher"
+fi

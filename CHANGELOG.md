@@ -7,11 +7,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Fedora GNOME Wayland, 0.2.0-dev
+- Added the Rust gesture router, virtual devices, audio and desktop actions, session supervision and resume-aware watchdog.
+- Added synthetic replay fixtures, live USB tooling and Fedora service templates.
+
 ### Rust rewrite, phase 1 (restructure)
 - Added a Cargo workspace: `tpg-core` (platform-independent, no I/O) and `tpgd` (Linux binary).
 - `tpg-core::Tracker` decodes the multitouch protocol into atomic frames measured in mm. It flags firmware-reported palms, honours `SYN_DROPPED`, reports same-slot tracking-ID swaps, and keeps axes the kernel didn't resend for a new contact.
 - `tpg-core::classify` picks the touchpad and never a touchscreen or our own virtual device.
-- `tpgd list` and `tpgd dump` diagnostics. `tpgd run` is not implemented yet.
+- `tpgd list` and `tpgd dump` diagnostics.
 - CI runs rustfmt, clippy and tests.
 - Moved the Python daemon, installer, config and unit into `legacy/`.
 - Added `docs/DISSECTION.md` (failure analysis) and `docs/ROADMAP.md`.

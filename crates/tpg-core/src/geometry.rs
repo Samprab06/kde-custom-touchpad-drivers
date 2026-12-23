@@ -73,6 +73,23 @@ impl Geometry {
         f64::from(self.y.span()) / self.y_units_per_mm
     }
 
+    /// Inverse of [`Geometry::to_mm`], rounded and clamped to the axis range.
+    pub fn to_raw(&self, x_mm: f64, y_mm: f64) -> (i32, i32) {
+        let conv = |mm: f64, upm: f64, a: AxisInfo| -> i32 {
+            let v = (mm * upm).round() + f64::from(a.minimum);
+            v.clamp(f64::from(a.minimum), f64::from(a.maximum)) as i32
+        };
+        (
+            conv(x_mm, self.x_units_per_mm, self.x),
+            conv(y_mm, self.y_units_per_mm, self.y),
+        )
+    }
+
+    /// Raw units per millimetre on the X axis.
+    pub fn x_units_per_mm(&self) -> f64 {
+        self.x_units_per_mm
+    }
+
     /// True if at least one axis had no resolution and a fallback was used.
     pub fn resolution_estimated(&self) -> bool {
         self.estimated
@@ -113,6 +130,13 @@ mod tests {
         let g = Geometry::new(axis(100, 3100, 20), axis(-50, 1750, 20));
         assert_eq!(g.to_mm(100, -50), (0.0, 0.0));
         assert_eq!(g.to_mm(300, 150), (10.0, 10.0));
+    }
+
+    #[test]
+    fn to_raw_inverts_to_mm_and_clamps() {
+        let g = Geometry::new(axis(100, 3100, 20), axis(-50, 1750, 20));
+        assert_eq!(g.to_raw(10.0, 10.0), (300, 150));
+        assert_eq!(g.to_raw(-5.0, 1000.0), (100, 1750));
     }
 
     #[test]

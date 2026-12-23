@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Touchpad Gestures
+Comment=Start the touchpad gesture service
+Exec=systemctl --user start tpgd-session.service
+Icon=input-touchpad
+Terminal=false
+Categories=Utility;
+Actions=Stop;
+
+[Desktop Action Stop]
+Name=Stop Touchpad Gestures
+Exec=systemctl --user stop tpgd-session.service
