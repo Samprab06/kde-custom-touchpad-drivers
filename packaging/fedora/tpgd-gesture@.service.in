@@ -1,0 +1,30 @@
+[Unit]
+Description=Touchpad gestures for @USER@'s local GNOME session
+After=systemd-logind.service modprobe@uinput.service
+Wants=modprobe@uinput.service
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 -I /usr/local/libexec/tpgd/session.py server
+StandardInput=socket
+StandardOutput=journal
+StandardError=journal
+Environment=HOME=/root
+Environment=PATH=/usr/bin:/usr/sbin
+WorkingDirectory=/
+UMask=0077
+DevicePolicy=closed
+DeviceAllow=@TOUCHPAD@ rw
+DeviceAllow=/dev/uinput rw
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_SETGID CAP_SETUID CAP_KILL
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+PrivateTmp=yes
+KillMode=control-group
+TimeoutStopSec=5s

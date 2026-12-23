@@ -246,6 +246,7 @@ dependencies = [
  "anyhow",
  "clap",
  "evdev",
+ "nix",
  "tpg-core",
 ]
 

@@ -277,6 +277,30 @@ impl Tracker {
         self.commit(time_us, true)
     }
 
+    /// Forget every contact (positions are kept, see the module docs) without emitting a frame.
+    ///
+    /// Used for recovery once the kernel reports that nothing touches the pad (`BTN_TOUCH` up)
+    /// after a `SYN_DROPPED`, a resume or a stale contact: any lift the tracker missed is then
+    /// known to have happened. `current_slot`, when known, is the kernel's `ABS_MT_SLOT`.
+    pub fn clear_contacts(&mut self, current_slot: Option<usize>) {
+        for s in self.pending.iter_mut().chain(self.committed.iter_mut()) {
+            s.tracking_id = -1;
+            s.tool_type = MT_TOOL_FINGER;
+        }
+        if let Some(cs) = current_slot {
+            self.current_slot = (cs < self.pending.len()).then_some(cs);
+        }
+        self.button_left = false;
+        self.tools = ToolBits::default();
+        self.dropping = false;
+        self.needs_resync = false;
+    }
+
+    /// Number of contacts down as of the last emitted frame (palms included).
+    pub fn down_count(&self) -> usize {
+        self.committed.iter().filter(|s| s.tracking_id >= 0).count()
+    }
+
     fn handle_abs(&mut self, code: u16, value: i32) {
         if code == ABS_MT_SLOT {
             self.current_slot = usize::try_from(value)
@@ -603,6 +627,35 @@ mod tests {
         let frames = Script::new().abs(ABS_MT_POSITION_X, 1600).syn().run(&mut t);
         assert_eq!(frames[0].contacts[0].raw_x, 1600);
         assert_eq!(frames[0].contacts[0].slot, 1);
+    }
+
+    #[test]
+    fn clear_contacts_recovers_a_missed_lift() {
+        let mut t = tracker();
+        let frames = Script::new()
+            .down(1, 1000, 900)
+            .key(BTN_TOOL_FINGER, 1)
+            .syn()
+            .ev(EV_SYN, SYN_DROPPED, 0)
+            .up() // lost
+            .syn()
+            .run(&mut t);
+        assert_eq!(frames.len(), 1);
+        assert_eq!(t.down_count(), 1, "the lift was dropped");
+        t.clear_contacts(Some(0));
+        assert_eq!(t.down_count(), 0);
+        assert!(!t.needs_resync());
+        // A new touch that only sends Y still has the old X.
+        let frames = Script::new()
+            .abs(ABS_MT_TRACKING_ID, 5)
+            .abs(ABS_MT_POSITION_Y, 300)
+            .syn()
+            .run(&mut t);
+        let c = &frames[0].contacts[0];
+        assert_eq!(
+            (c.state, c.raw_x, c.raw_y),
+            (ContactState::Began, 1000, 300)
+        );
     }
 
     #[test]

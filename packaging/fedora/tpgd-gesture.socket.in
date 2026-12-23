@@ -1,0 +1,13 @@
+[Unit]
+Description=Desktop connection for @USER@'s touchpad gestures
+
+[Socket]
+ListenStream=/run/tpgd-gesture.sock
+SocketUser=@USER@
+SocketMode=0600
+RemoveOnStop=yes
+Accept=yes
+MaxConnections=1
+
+[Install]
+WantedBy=sockets.target

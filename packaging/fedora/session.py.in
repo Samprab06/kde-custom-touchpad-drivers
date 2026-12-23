@@ -1,0 +1,137 @@
+"""Keep the fixed tpgd worker tied to @USER@'s active GNOME login."""
+
+import ctypes
+import os
+import pwd
+import select
+import socket
+import struct
+import subprocess
+import sys
+
+SOCKET = "/run/tpgd-gesture.sock"
+DAEMON = "/usr/local/libexec/tpgd/tpgd"
+TOUCHPAD = (
+    "@TOUCHPAD@"
+)
+
+
+class LoginState:
+    def __init__(self):
+        self.systemd = ctypes.CDLL("libsystemd.so.0")
+        self.libc = ctypes.CDLL("libc.so.6")
+        self.libc.free.argtypes = (ctypes.c_void_p,)
+        self.libc.free.restype = None
+
+        self.monitor = ctypes.c_void_p()
+        result = self.systemd.sd_login_monitor_new(b"session", ctypes.byref(self.monitor))
+        if result < 0:
+            raise OSError(-result, os.strerror(-result))
+        self.fd = self.systemd.sd_login_monitor_get_fd(self.monitor)
+        if self.fd < 0:
+            raise OSError(-self.fd, os.strerror(-self.fd))
+
+    def active_session(self, uid):
+        session = ctypes.c_char_p()
+        owner = ctypes.c_uint()
+        result = self.systemd.sd_seat_get_active(
+            b"seat0", ctypes.byref(session), ctypes.byref(owner)
+        )
+        if result < 0:
+            return None
+        try:
+            if owner.value != uid:
+                return None
+            if self.session_property(self.systemd.sd_session_get_type, session) != b"wayland":
+                return None
+            if self.session_property(self.systemd.sd_session_get_class, session) != b"user":
+                return None
+            if self.systemd.sd_session_is_remote(session) != 0:
+                return None
+            service = self.session_property(self.systemd.sd_session_get_service, session)
+            if service not in (b"gdm-password", b"gdm-autologin", b"gdm-fingerprint"):
+                return None
+            return session.value
+        finally:
+            self.libc.free(session)
+
+    def session_property(self, getter, session):
+        value = ctypes.c_char_p()
+        if getter(session, ctypes.byref(value)) < 0:
+            return None
+        try:
+            return value.value
+        finally:
+            self.libc.free(value)
+
+    def refresh(self):
+        result = self.systemd.sd_login_monitor_flush(self.monitor)
+        if result < 0:
+            raise OSError(-result, os.strerror(-result))
+
+
+def client():
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+        conn.connect(SOCKET)
+        return 0 if conn.recv(1) == b"" else 1
+
+
+def server():
+    uid = pwd.getpwnam("@USER@").pw_uid
+    with socket.fromfd(0, socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+        # The socket mode is the authorization boundary. Also verify the kernel's
+        # peer credentials before opening any input device.
+        _, peer_uid, _ = struct.unpack(
+            "=iII", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
+        )
+        if uid == 0 or peer_uid != uid:
+            raise PermissionError("Unexpected gesture connection owner")
+
+        login = LoginState()
+        session = login.active_session(uid)
+        if session is None:
+            print("@USER@ has no active local GNOME Wayland session", file=sys.stderr)
+            return 1
+
+        events = select.poll()
+        events.register(conn, select.POLLIN)
+        events.register(login.fd, select.POLLIN)
+        worker = subprocess.Popen(
+            [DAEMON, "run", "--user", "@USER@", "--device", TOUCHPAD, "--session-service"],
+            stdin=subprocess.DEVNULL,
+        )
+        try:
+            pidfd = os.pidfd_open(worker.pid)
+            try:
+                events.register(pidfd, select.POLLIN)
+                while True:
+                    for fd, _ in events.poll():
+                        if fd == pidfd:
+                            status = worker.wait()
+                            return status if status >= 0 else 128 - status
+                        if fd == login.fd:
+                            login.refresh()
+                            if login.active_session(uid) == session:
+                                continue
+                        return 0
+            finally:
+                os.close(pidfd)
+        finally:
+            if worker.poll() is None:
+                worker.terminate()
+                try:
+                    worker.wait(timeout=4)
+                except subprocess.TimeoutExpired:
+                    worker.kill()
+                    worker.wait()
+
+
+if __name__ == "__main__":
+    try:
+        if sys.argv[1:] == ["client"]:
+            sys.exit(client())
+        if sys.argv[1:] == ["server"]:
+            sys.exit(server())
+        sys.exit("Expected client or server")
+    except OSError as error:
+        sys.exit(str(error))
