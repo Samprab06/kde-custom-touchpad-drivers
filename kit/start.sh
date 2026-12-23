@@ -183,7 +183,7 @@ case "$MODE" in
     preview)
         say "PREVIEW (dry run) for $MINUTES min: the touchpad is NOT grabbed, nothing is injected."
         sudo -- timeout --foreground --kill-after=10 $((SECS + 15)) \
-            "$BIN" run --dry-run --verbose --user "$USER" --trial-secs "$SECS" "${RUN_ARGS[@]}" \
+            "$BIN" run --desktop "${DESKTOP:-generic}" --dry-run --verbose --user "$USER" --trial-secs "$SECS" "${RUN_ARGS[@]}" \
             2>&1 | logged
         rc=${PIPESTATUS[0]}
         ;;
@@ -191,7 +191,7 @@ case "$MODE" in
         say "LIVE TRIAL for $MINUTES min. Stop: Ctrl+C here, 'bash stop.sh', or hold 5 fingers ~1 s."
         say "Your keyboard and any external mouse are never touched by tpgd."
         sudo -- timeout --foreground --kill-after=10 $((SECS + 20)) \
-            "$BIN" run --user "$USER" --trial-secs "$SECS" "${RUN_ARGS[@]}" \
+            "$BIN" run --desktop "${DESKTOP:-generic}" --user "$USER" --trial-secs "$SECS" "${RUN_ARGS[@]}" \
             2>&1 | logged
         rc=${PIPESTATUS[0]}
         ;;

@@ -128,19 +128,14 @@ pub fn preflight(a: &PreflightArgs) -> i32 {
     };
     match a.session_type.as_deref() {
         Some("wayland") => r.ok("Wayland session"),
-        Some(t) => r.warn(format!(
-            "session type {t:?}: only GNOME on Wayland was designed for"
-        )),
+        Some(t) => r.warn(format!("session type {t:?}: expected Wayland")),
         None => r.info("session type not given (start.sh passes it)"),
     }
-    match a.desktop.as_deref() {
-        Some(d) if d.to_ascii_uppercase().contains("GNOME") => r.ok(format!("desktop {d}")),
-        Some(d) => r.warn(format!(
-            "desktop {d}: shortcuts and native swipes assume GNOME"
-        )),
-        None => {}
+    let gnome = a.desktop.as_deref().is_some_and(desktop::is_gnome);
+    if !gnome {
+        r.info("Generic desktop: media, middle click and volume only. Workspace and overview swipes are consumed.");
     }
-    if let Some(s) = &session {
+    if let Some(s) = session.as_ref().filter(|_| gnome) {
         if let Ok((true, out, _)) = s.run("gnome-shell", &["--version"], Duration::from_secs(3)) {
             r.info(out.trim());
         } else {
@@ -178,41 +173,43 @@ pub fn preflight(a: &PreflightArgs) -> i32 {
             },
             None => r.warn("neither wpctl nor pactl found: volume gestures will be off"),
         }
-        if have("gdbus") {
-            r.ok("gdbus present (overview state)");
-        } else {
-            r.warn("gdbus missing: overview toggling cannot check state");
-        }
-        if have("gsettings") {
-            let b = desktop::read_bindings(s);
-            r.ok(format!("shortcuts: {}", b.describe()));
-            for n in b.notes {
-                r.warn(n);
+        if gnome {
+            if have("gdbus") {
+                r.ok("gdbus present (overview state)");
+            } else {
+                r.warn("gdbus missing: overview toggling cannot check state");
             }
-            let tp = "org.gnome.desktop.peripherals.touchpad";
-            let mut parts = Vec::new();
-            for k in [
-                "send-events",
-                "tap-to-click",
-                "natural-scroll",
-                "click-method",
-                "disable-while-typing",
-                "speed",
-            ] {
-                if let Ok((true, out, _)) =
-                    s.run("gsettings", &["get", tp, k], Duration::from_secs(2))
-                {
-                    parts.push(format!("{k}={}", out.trim()));
+            if have("gsettings") {
+                let b = desktop::read_bindings(s);
+                r.ok(format!("shortcuts: {}", b.describe()));
+                for n in b.notes {
+                    r.warn(n);
                 }
+                let tp = "org.gnome.desktop.peripherals.touchpad";
+                let mut parts = Vec::new();
+                for k in [
+                    "send-events",
+                    "tap-to-click",
+                    "natural-scroll",
+                    "click-method",
+                    "disable-while-typing",
+                    "speed",
+                ] {
+                    if let Ok((true, out, _)) =
+                        s.run("gsettings", &["get", tp, k], Duration::from_secs(2))
+                    {
+                        parts.push(format!("{k}={}", out.trim()));
+                    }
+                }
+                if !parts.is_empty() {
+                    r.info(format!(
+                        "GNOME touchpad settings (apply to the virtual pad too): {}",
+                        parts.join(", ")
+                    ));
+                }
+            } else {
+                r.warn("gsettings missing: default GNOME shortcuts will be used");
             }
-            if !parts.is_empty() {
-                r.info(format!(
-                    "GNOME touchpad settings (apply to the virtual pad too): {}",
-                    parts.join(", ")
-                ));
-            }
-        } else {
-            r.warn("gsettings missing: default GNOME shortcuts will be used");
         }
     }
 

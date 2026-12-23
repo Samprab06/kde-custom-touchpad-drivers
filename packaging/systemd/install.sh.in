@@ -1,13 +1,15 @@
-#!/usr/bin/bash
+#!/usr/bin/env bash
 set -euo pipefail
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
-[[ $(id -un) == @USER@ && $HOME == /home/@USER@ ]] || {
-    echo "Run this installer as @USER@ from the GNOME terminal." >&2
+[[ $(id -un) == @USER@ && $EUID != 0 ]] || {
+    echo "Run this installer as @USER@ from the desktop terminal." >&2
     exit 1
 }
 sha256sum --check --strict --quiet SHA256SUMS
-desktop-file-validate tpgd-touchpad-gestures.desktop
+if command -v desktop-file-validate >/dev/null; then
+    desktop-file-validate tpgd-touchpad-gestures.desktop
+fi
 systemd-analyze verify tpgd-gesture.socket tpgd-gesture@.service
 systemd-analyze --user verify tpgd-session.service
 test -c @TOUCHPAD@
@@ -23,7 +25,9 @@ sudo install -m 0755 -o root -g root tpgd /usr/local/libexec/tpgd/tpgd
 sudo install -m 0644 -o root -g root session.py /usr/local/libexec/tpgd/session.py
 sudo install -m 0644 -o root -g root tpgd-gesture.socket tpgd-gesture@.service /etc/systemd/system/
 sudo install -m 0644 -o root -g root tpgd-session.service /etc/systemd/user/
-sudo restorecon -F /usr/local/libexec/tpgd/{tpgd,session.py} /etc/systemd/system/{tpgd-gesture.socket,tpgd-gesture@.service} /etc/systemd/user/tpgd-session.service
+if command -v restorecon >/dev/null || [[ -x /usr/sbin/restorecon ]]; then
+    sudo restorecon -F /usr/local/libexec/tpgd/{tpgd,session.py} /etc/systemd/system/{tpgd-gesture.socket,tpgd-gesture@.service} /etc/systemd/user/tpgd-session.service
+fi
 sudo systemctl daemon-reload
 sudo systemctl enable --now tpgd-gesture.socket
 systemctl --user daemon-reload
@@ -38,4 +42,4 @@ fi
 install -m 0644 tpgd-touchpad-gestures.desktop "$launcher"
 sudo systemctl is-active tpgd-gesture.socket
 systemctl --user is-enabled tpgd-session.service
-echo 'Installed. Gestures start at the next GNOME login. Open Touchpad Gestures to start now.'
+echo 'Installed. Gestures start at the next Wayland login. Open Touchpad Gestures to start now.'

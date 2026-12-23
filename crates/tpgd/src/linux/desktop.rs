@@ -16,6 +16,12 @@ use tpg_core::keys::{self, parse_strv, pick, Chord};
 
 use super::session::Session;
 
+/// XDG_CURRENT_DESKTOP is a colon-separated list, e.g. ubuntu:GNOME.
+pub fn is_gnome(name: &str) -> bool {
+    name.split(':')
+        .any(|part| part.eq_ignore_ascii_case("GNOME"))
+}
+
 #[derive(Debug)]
 pub enum DeskCmd {
     Action(Action),

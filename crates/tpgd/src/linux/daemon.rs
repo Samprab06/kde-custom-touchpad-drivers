@@ -92,6 +92,12 @@ pub fn router_config(a: &RunArgs) -> RouterConfig {
     if a.volume == VolumeMode::Off {
         e.volume = false;
     }
+    if !desktop::is_gnome(&a.desktop) {
+        // Generic input actions require no compositor APIs or guessed shortcuts.
+        c.workspace = tpg_core::router::WorkspaceMode::Shortcut;
+        e.workspace = false;
+        e.overview = false;
+    }
     c.enabled = e;
     c
 }
@@ -313,6 +319,10 @@ pub fn worker(a: &RunArgs) -> Result<i32> {
     // GNOME shortcuts, read as the session user before the grab so the pad is never left
     // unserviced while helper commands run.
     let bindings = match (&session, a.dry_run) {
+        (Some(_), false) if !desktop::is_gnome(&a.desktop) => {
+            crate::log_info!("generic desktop: workspace and overview swipes disabled");
+            Some(desktop::Bindings::default())
+        }
         (Some(s), false) => {
             let b = desktop::read_bindings(s);
             crate::log_info!("GNOME shortcuts: {}", b.describe());
@@ -446,7 +456,7 @@ pub fn worker(a: &RunArgs) -> Result<i32> {
                 Some(tool) => {
                     let (tx, rx) = mpsc::channel();
                     let (s2, sh) = (s.clone(), vol_shared.clone());
-                    let osd = !a.no_osd;
+                    let osd = desktop::is_gnome(&a.desktop) && !a.no_osd;
                     threads.push((
                         "volume",
                         std::thread::Builder::new()
@@ -459,7 +469,7 @@ pub fn worker(a: &RunArgs) -> Result<i32> {
             }
         } else if a.volume == VolumeMode::Keys {
             crate::log_info!(
-                "volume via GNOME volume keys, {:.0}% per step",
+                "volume via desktop volume keys, {:.0}% per step",
                 key_step * 100.
             );
         }
@@ -752,7 +762,7 @@ pub fn worker(a: &RunArgs) -> Result<i32> {
     }
     let st = router.stats();
     crate::log_info!(
-        "summary: {} touch groups, {} gestures claimed, {} passed to GNOME, {} actions, \
+        "summary: {} touch groups, {} gestures claimed, {} passed to desktop, {} actions, \
          {} native swipes ({} commit / {} cancel / {} shortcut fallback), {} resyncs, \
          max {} contacts on the virtual pad",
         st.sessions,

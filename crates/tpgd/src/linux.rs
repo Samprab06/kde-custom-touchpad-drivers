@@ -40,7 +40,7 @@ pub const MAX_TRIAL_SECS: u64 = 3600;
 #[command(
     name = "tpgd",
     version,
-    about = "Windows-calibrated touchpad gestures for GNOME on Wayland (Dell XPS 15 9530)"
+    about = "Multitouch gestures for Linux desktops"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -59,7 +59,7 @@ pub enum WorkspaceArg {
 pub enum VolumeMode {
     /// Exact, continuous level through PipeWire (wpctl, or pactl).
     Pipewire,
-    /// GNOME volume keys (GNOME's own bar, coarse steps).
+    /// Volume keys (desktop-controlled steps).
     Keys,
     Off,
 }
@@ -76,6 +76,9 @@ pub enum Gesture {
 
 #[derive(Args, Clone, Debug)]
 pub struct RunArgs {
+    /// XDG_CURRENT_DESKTOP value. Unknown desktops use generic input actions.
+    #[arg(long, default_value = "generic")]
+    pub desktop: String,
     /// Touchpad event device. Auto-detected (internal touchpad only) if omitted.
     #[arg(long)]
     pub device: Option<PathBuf>,
@@ -135,7 +138,7 @@ impl RunArgs {
 
     /// Arguments for the worker process, with the remaining trial time.
     pub fn to_args(&self, trial: Option<u64>) -> Vec<String> {
-        let mut v = Vec::new();
+        let mut v = vec!["--desktop".into(), self.desktop.clone()];
         if let Some(d) = &self.device {
             v.extend(["--device".into(), d.display().to_string()]);
         }
@@ -468,6 +471,8 @@ mod tests {
     #[test]
     fn worker_args_round_trip() {
         let a = parse(&[
+            "--desktop",
+            "ubuntu:GNOME",
             "--device",
             "/dev/input/event7",
             "--user",
@@ -492,6 +497,7 @@ mod tests {
             panic!("not worker");
         };
         assert_eq!(b.trial_secs, 42);
+        assert_eq!(b.desktop, "ubuntu:GNOME");
         assert_eq!(b.device, a.device);
         assert_eq!(b.user, a.user);
         assert_eq!(b.workspace, WorkspaceArg::Shortcut);
@@ -504,7 +510,7 @@ mod tests {
 
     #[test]
     fn defaults_are_the_calibrated_configuration() {
-        let a = parse(&[]);
+        let a = parse(&["--desktop", "GNOME"]);
         assert_eq!(a.trial_secs, 600, "a timed trial unless asked otherwise");
         assert!(!a.dry_run);
         let c = daemon::router_config(&a);
@@ -515,6 +521,25 @@ mod tests {
         let clamp = daemon::router_config(&parse(&["--settle-ms", "5000", "--slop-mm", "99"]));
         assert_eq!(clamp.settle_us, 300_000);
         assert_eq!(clamp.slop_mm, 6.0);
+    }
+
+    #[test]
+    fn generic_desktops_do_not_synthesize_gnome_actions() {
+        for name in ["KDE", "sway", "notgnome", ""] {
+            let c = daemon::router_config(&parse(&["--desktop", name]));
+            assert_eq!(c.workspace, tpg_core::router::WorkspaceMode::Shortcut);
+            assert!(!c.enabled.workspace && !c.enabled.overview);
+            assert!(
+                c.enabled.media
+                    && c.enabled.volume
+                    && c.enabled.play_pause
+                    && c.enabled.middle_click
+            );
+        }
+        assert!(!daemon::router_config(&parse(&[])).enabled.workspace);
+        assert!(desktop::is_gnome("ubuntu:GNOME"));
+        assert!(desktop::is_gnome("gnome"));
+        assert!(!desktop::is_gnome("GNOMEish"));
     }
 
     fn error_kind(args: &[&str]) -> Option<clap::error::ErrorKind> {
