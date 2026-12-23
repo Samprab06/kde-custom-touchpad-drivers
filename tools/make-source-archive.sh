@@ -17,7 +17,7 @@ OUT_DIR=${OUT_DIR:-$ROOT/dist}
 NAME="tpgd-source-$VERSION"
 mkdir -p "$OUT_DIR"
 
-paths=(Cargo.toml Cargo.lock LICENSE README.md packaging/render.py packaging/test_render.py packaging/systemd crates kit tools fixtures/synthetic)
+paths=(Cargo.toml Cargo.lock LICENSE README.md profiles/fedora.toml packaging/render.py packaging/test_render.py packaging/systemd crates kit tools fixtures/synthetic)
 for p in "${paths[@]}"; do [ -e "$p" ] || { echo "missing $p" >&2; exit 1; }; done
 
 work=$(mktemp -d)

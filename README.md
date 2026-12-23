@@ -26,6 +26,44 @@ cargo build --locked --release
 
 The [live USB guide](kit/GUIDE.md) covers hardware trials. A live run takes exclusive control of the physical device. Keep a second input device available and never start a second instance over a running service.
 
+## Configure gestures
+
+The built-in [Fedora profile](profiles/fedora.toml) matches the table above. At startup the worker reads the desktop user's `~/.config/tpgd/config.toml` if present. An explicit `run --config FILE` selects that file instead. Both support partial overrides. Restart the new daemon to pick up edits. No configuration is written automatically.
+
+For example, this swaps the taps and disables four-finger swipe down while leaving the other bindings intact.
+
+```toml
+[gestures.three_finger]
+tap = "mouse.middle"
+
+[gestures.four_finger]
+tap = "media.play_pause"
+swipe_down = "off"
+```
+
+Validate and replay a file as a regular user. Both commands work offline. Replay without `--config` always uses the bundled Fedora defaults.
+
+```sh
+./target/release/tpgd check-config profiles/fedora.toml
+./target/release/tpgd replay fixtures/synthetic/synthetic-basic.csv --config profiles/fedora.toml
+```
+
+Each group accepts `tap`, `swipe_left`, `swipe_right`, `swipe_up` and `swipe_down`. The supported discrete actions are listed below.
+
+| Actions | Behaviour |
+| --- | --- |
+| `media.play_pause`, `media.previous`, `media.next` | Send media keys |
+| `mouse.middle` | Click the middle mouse button |
+| `desktop.overview`, `desktop.show_desktop` | Use GNOME's overview and desktop bindings |
+| `workspace.swipe_left`, `workspace.swipe_right` | Reproduce a physical swipe in that direction, with the existing workspace direction convention |
+| `off` | Consume the gesture without firing an action |
+
+Three-finger vertical swipes support continuous volume. Pair `volume.increase` and `volume.decrease` in either order, or set **both** directions to discrete actions or `off`. Discrete vertical actions fire once after 6 mm. Other gestures only accept discrete actions.
+
+Changing either horizontal four-finger binding switches both directions to discrete actions at lift, avoiding a simultaneous GNOME animation. Desktop availability and CLI action filters still apply after remapping. The five-finger emergency stop is independent of the file.
+
+Profiles are UTF-8 TOML files up to 4096 bytes. Unknown keys, unsupported actions and malformed files stop startup before the daemon opens the touchpad. A missing explicit file also fails. Profiles cannot execute commands.
+
 ## Source layout
 
 - [tpg-core](crates/tpg-core/src) tracks contacts in millimetres, classifies gestures and reconstructs virtual frames. Replay uses the same routing code.

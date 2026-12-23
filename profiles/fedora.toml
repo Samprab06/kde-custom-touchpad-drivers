@@ -1,0 +1,14 @@
+# Fedora GNOME defaults. Omitted bindings inherit these actions.
+[gestures.three_finger]
+tap = "media.play_pause"
+swipe_left = "media.previous"
+swipe_right = "media.next"
+swipe_up = "volume.increase"
+swipe_down = "volume.decrease"
+
+[gestures.four_finger]
+tap = "mouse.middle"
+swipe_left = "workspace.swipe_left"
+swipe_right = "workspace.swipe_right"
+swipe_up = "desktop.overview"
+swipe_down = "desktop.show_desktop"
