@@ -13,6 +13,10 @@ This Rust daemon was developed on Fedora Workstation with GNOME Wayland and a De
 | Four fingers down | Close Overview or invoke Show Desktop if bound |
 | Hold five fingers still for about a second | Stop the daemon |
 
+## Fedora RPM preview
+
+See the [Fedora guide](packaging/rpm/FEDORA.md) for building, installing and removing the RPM on a clean test machine. Installation leaves gestures disabled. Check the session with `tpgctl doctor` and opt in with `tpgctl enable`. The package has separate service names and refuses activation over a detected manual deployment.
+
 ## Build and test without taking over a touchpad
 
 Use stable Rust and a Linux C toolchain. These commands need no root access.
@@ -77,7 +81,7 @@ The session helper and live kit select the GNOME profile when the desktop identi
 
 Other or unspecified desktops use the generic profile. It supports volume via wpctl or pactl, media keys, middle click and emergency stop. Use `--volume keys` for desktop-controlled volume steps. Generic mode consumes workspace and overview swipes without sending actions. It does not query GNOME settings or synthesize GNOME animations. Native Plasma support remains future work.
 
-## Prepare a local systemd bundle
+## Alternative manual installation bundle
 
 After building the release binary, run as the intended desktop user.
 
