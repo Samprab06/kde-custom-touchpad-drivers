@@ -1,4 +1,4 @@
-"""Keep the fixed tpgd worker tied to @USER@'s active GNOME login."""
+"""Keep the fixed tpgd worker tied to @USER@'s active Wayland login."""
 
 import ctypes
 import os
@@ -48,9 +48,6 @@ class LoginState:
                 return None
             if self.systemd.sd_session_is_remote(session) != 0:
                 return None
-            service = self.session_property(self.systemd.sd_session_get_service, session)
-            if service not in (b"gdm-password", b"gdm-autologin", b"gdm-fingerprint"):
-                return None
             return session.value
         finally:
             self.libc.free(session)
@@ -70,9 +67,14 @@ class LoginState:
             raise OSError(-result, os.strerror(-result))
 
 
+def backend_flag(desktop):
+    return b"G" if "gnome" in desktop.lower().split(":") else b"X"
+
+
 def client():
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
         conn.connect(SOCKET)
+        conn.sendall(backend_flag(os.environ.get("XDG_CURRENT_DESKTOP", "")))
         return 0 if conn.recv(1) == b"" else 1
 
 
@@ -87,17 +89,25 @@ def server():
         if uid == 0 or peer_uid != uid:
             raise PermissionError("Unexpected gesture connection owner")
 
+        # Only a fixed profile choice crosses the socket. Device, user and
+        # executable remain controlled by the root-owned installation.
+        if not select.select([conn], [], [], 3)[0]:
+            return 1
+        profile = {b"G": "gnome", b"X": "generic"}.get(conn.recv(1))
+        if profile is None:
+            return 1
         login = LoginState()
         session = login.active_session(uid)
         if session is None:
-            print("@USER@ has no active local GNOME Wayland session", file=sys.stderr)
+            print("@USER@ has no active local Wayland session", file=sys.stderr)
             return 1
 
         events = select.poll()
         events.register(conn, select.POLLIN)
         events.register(login.fd, select.POLLIN)
         worker = subprocess.Popen(
-            [DAEMON, "run", "--user", "@USER@", "--device", TOUCHPAD, "--session-service"],
+            [DAEMON, "run", "--user", "@USER@", "--device", TOUCHPAD, "--session-service",
+             "--desktop", profile],
             stdin=subprocess.DEVNULL,
         )
         try:

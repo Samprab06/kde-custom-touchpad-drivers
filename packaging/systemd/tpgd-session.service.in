@@ -1,7 +1,6 @@
 [Unit]
 Description=Touchpad Gestures
-PartOf=gnome-session@gnome.target graphical-session.target
-After=gnome-session@gnome.target
+PartOf=graphical-session.target
 ConditionUser=@USER@
 ConditionEnvironment=XDG_SESSION_TYPE=wayland
 
@@ -12,4 +11,4 @@ Restart=no
 NoNewPrivileges=yes
 
 [Install]
-WantedBy=gnome-session@gnome.target
+WantedBy=graphical-session.target

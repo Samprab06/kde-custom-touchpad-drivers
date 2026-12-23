@@ -1,8 +1,8 @@
-#!/usr/bin/bash
+#!/usr/bin/env bash
 set -euo pipefail
 
-[[ $(id -un) == @USER@ && $HOME == /home/@USER@ ]] || {
-    echo "Run this uninstaller as @USER@ from the GNOME terminal." >&2
+[[ $(id -un) == @USER@ && $EUID != 0 ]] || {
+    echo "Run this uninstaller as @USER@ from the desktop terminal." >&2
     exit 1
 }
 sudo -v

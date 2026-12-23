@@ -1,5 +1,5 @@
 [Unit]
-Description=Touchpad gestures for @USER@'s local GNOME session
+Description=Touchpad gestures for @USER@'s local Wayland session
 After=systemd-logind.service modprobe@uinput.service
 Wants=modprobe@uinput.service
 
